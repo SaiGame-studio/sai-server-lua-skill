@@ -185,3 +185,8 @@ Reject or rewrite scripts that:
 - Ignore `err` from `game.*` before reading returned data.
 - Use `require` directives inside a library script.
 - Define non-function top-level values in a library script.
+
+## Backend event scripts
+
+Only an active `event_script` can bind to a backend event. Each game permits one script per event and one event per script. Player requests cannot execute this type. The server runs a saved main script snapshot after commit. Libraries resolve at execution. Do not rely on a return value or automatic retries.
+The server supplies `payload.event`, `payload.event_id`, `payload.game_id` and `payload.gamer_id` (user UUID, also `ctx.player_id`). For `onGamerProgressCreated` it adds `payload.progress_id` on first creation only. For `PlayerFinishMatch` it adds `payload.match_id` for each remaining participant when a match completes. Payloads on ordinary scripts remain client-controlled.
