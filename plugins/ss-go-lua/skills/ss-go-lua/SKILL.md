@@ -1,6 +1,6 @@
 ---
 name: ss-go-lua
-description: Generate, review, debug, validate, or explain Lua 5.1 scripts for the ss-go game server runtime. Use for ss-go or SaiGame Lua tasks involving payload, ctx, output, game.* APIs, library scripts, inventory, gacha, entities, quests, presets, or battle sessions.
+description: Generate, review, debug, validate, or explain Lua 5.1 scripts for the ss-go game server runtime. Use for ss-go or SaiGame Lua tasks involving payload, ctx, output, game.* APIs, library scripts, backend event scripts, inventory, gacha, entities, quests, presets, or battle sessions.
 ---
 
 # ss-go Lua
@@ -18,6 +18,10 @@ description: Generate, review, debug, validate, or explain Lua 5.1 scripts for t
 For regular scripts, use only the documented top-of-file server preprocessor form `require "libname"`. Do not call the disabled Lua `require(...)` builtin.
 
 For library scripts, define functions only. Do not add top-level executable statements or nested library directives.
+
+## Event Scripts
+
+For scripts with `script_type = "event_script"` (run by the server on `onGamerProgressCreated`, `PlayerFinishMatch` or `MatchFinished`), read the "Backend event scripts" section of `references/CONTRACT.md`. Guard on `payload.event`, read only the payload fields documented for that event, and make every grant idempotent because there are no retries. Do not write `output` for the caller: nobody reads it.
 
 ## Bundled Resources
 

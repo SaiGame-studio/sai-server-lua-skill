@@ -188,5 +188,88 @@ Reject or rewrite scripts that:
 
 ## Backend event scripts
 
-Only an active `event_script` can bind to a backend event. Each game permits one script per event and one event per script. Player requests cannot execute this type. The server runs a saved main script snapshot after commit. Libraries resolve at execution. Do not rely on a return value or automatic retries.
-The server supplies `payload.event`, `payload.event_id`, `payload.game_id` and `payload.gamer_id` (user UUID, also `ctx.player_id`). For `onGamerProgressCreated` it adds `payload.progress_id` on first creation only. For `PlayerFinishMatch` it adds `payload.match_id` for each remaining participant when a match completes. Payloads on ordinary scripts remain client-controlled.
+An event script is a script with `script_type = "event_script"`. The server runs it by itself when a backend event happens in a game. It is not a request handler: nobody calls it, nobody reads its `output`, and a player can never run it through the run endpoint.
+
+### Rules
+
+- Only an active, non-library script can be an event script. A library script cannot.
+- Each game binds at most one script per event, and one event per script.
+- The server runs the saved main script snapshot after the event is committed. Libraries resolve at execution time.
+- The script runs once per player listed by the event. Runs are independent; one failing run does not stop the others.
+- There are no automatic retries. A run that fails halfway keeps the `game.*` effects it already applied, so make every grant idempotent (see the idempotency rules above).
+- Do not rely on a return value. Use `game.log()` to trace what happened.
+- Every `game.*` call acts on the player in `payload.gamer_id`.
+- `payload` is built by the server and is not client input. Payloads of ordinary scripts remain client-controlled.
+
+### Payload fields common to every event
+
+| Field | Type | Meaning |
+|---|---|---|
+| `payload.event` | string | Event key, for example `"MatchFinished"`. Guard on it first. |
+| `payload.event_id` | string (UUID) | Unique id of this run. |
+| `payload.game_id` | string (UUID) | Game id. |
+| `payload.gamer_id` | string (UUID) | Player user id the run is for. Equals `ctx.player_id`. |
+
+### Event catalogue
+
+| Event key | Fires | Runs for | Extra payload |
+|---|---|---|---|
+| `onGamerProgressCreated` | The first time a player's game progress is created. | The new player, once. | `payload.progress_id` |
+| `PlayerFinishMatch` | A match is completed by its players' finish action. | Each player still in the match. | `payload.match_id` |
+| `MatchFinished` | A match ends: all remaining players confirmed finish (`completed`), or every player disconnected (`aborted`). | Each player in the result (see below). | `payload.match_id`, `payload.state`, `payload.close_reason`, `payload.reward_state`, `payload.finished_players`, `payload.rewards` |
+
+#### `onGamerProgressCreated`
+
+Use it for starter items or a welcome gift. Fires on first creation only, never again for the same progress. Use `payload.progress_id` in the idempotency key of any pack you open.
+
+#### `PlayerFinishMatch`
+
+One run per participant still in the match when it completes. Players who left earlier are skipped. Use `payload.match_id` together with `payload.gamer_id` in the idempotency key, because the script runs once per player.
+
+#### `MatchFinished`
+
+Sent after the match ends. For a completed match it is sent after the reward worker has opened the mode's win or lose packs, so the payload already contains what each player received. For an aborted match (every player disconnected) there are no rewards.
+
+The script runs once per player, and every run receives the same match-wide fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `payload.match_id` | string (UUID) | The match. |
+| `payload.state` | string | `completed` or `aborted`. |
+| `payload.close_reason` | string | `mutual_finish` for completed, `all_disconnected` for aborted. |
+| `payload.reward_state` | string | `done`, `none` (no packs configured or no agreed result) or `failed` (packs kept failing to open). Empty for aborted. |
+| `payload.finished_players` | array | Players who confirmed finish: `{gamer_id, profile_id, seat}`. |
+| `payload.rewards` | array | One entry per rewarded player, see below. Empty when nothing was awarded. |
+
+Each `payload.rewards[i]` is `{gamer_id, profile_id, seat, result, packs}`:
+
+- `result` is `"winners"` or `"losers"`.
+- `packs[j]` is `{pack_id, transaction_id, is_duplicate, items}`.
+- `items[k]` is `{item_definition_id, inventory_item_id, name, quantity, rarity, category}`.
+
+`payload.gamer_id` is the player this run is for. To read only that player's rewards, compare `reward.gamer_id` with `payload.gamer_id`. The packs and items are already granted by the server; the script must not grant them again.
+
+```lua
+if payload.event ~= "MatchFinished" then return end
+
+for _, reward in ipairs(payload.rewards or {}) do
+    if reward.gamer_id == payload.gamer_id then
+        for _, pack in ipairs(reward.packs) do
+            for _, item in ipairs(pack.items) do
+                game.log(reward.result .. " got " .. item.quantity .. "x " .. item.name)
+            end
+        end
+    end
+end
+```
+
+### Binding and testing (studio API)
+
+| Purpose | Endpoint |
+|---|---|
+| List events and their bindings | `GET /api/v1/games/{game_id}/script-events` |
+| Attach, replace or detach a script | `PATCH /api/v1/games/{game_id}/script-events/{event_key}` with `{"action": "attach", "script_id": "..."}`; `replace` and `detach` also need `binding_id` and `revision` from the list |
+| Run the saved script once as yourself | `POST /api/v1/games/{game_id}/scripts/{script_id}/simulate-event` with `{"event_key": "..."}` |
+| Event sample scripts | `GET /api/v1/scripts/event-samples` |
+
+Binding errors: `INVALID_EVENT_BINDING` (400), `INVALID_EVENT_SCRIPT` (422), `EVENT_BINDING_CONFLICT` (409). Simulate runs the saved script once for the calling studio member with the payload shape a real event builds. Its `game.*` calls are real and apply to that member's own game progress. It returns `EVENT_SIMULATION_NO_PROFILE` (422) when the member has no progress in the game. For `MatchFinished` the simulated payload has one finished player and an empty `rewards` array.

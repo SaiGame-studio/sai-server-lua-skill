@@ -70,6 +70,14 @@ Library scripts and require directives:
 - Library names must match ^[a-z][a-z0-9_]*$.
 - Library scripts (is_library = true) may only define Lua functions. Do not write top-level executable statements or `require` directives inside a library.
 
+Backend event scripts (script_type = "event_script"):
+- Run by the server, not by a caller. Nobody reads output; use game.log. One script per event per game, no automatic retries, one run per player.
+- Always set: payload.event, payload.event_id, payload.game_id, payload.gamer_id (the player the run is for; game.* acts on this player).
+- onGamerProgressCreated: first progress creation only; adds payload.progress_id.
+- PlayerFinishMatch: each player still in a completed match; adds payload.match_id.
+- MatchFinished: once per player when a match ends, completed or aborted (all disconnected). Adds payload.match_id, payload.state ("completed"|"aborted"), payload.close_reason, payload.reward_state ("done"|"none"|"failed"), payload.finished_players = {{gamer_id, profile_id, seat}}, payload.rewards = {{gamer_id, profile_id, seat, result ("winners"|"losers"), packs = {{pack_id, transaction_id, is_duplicate, items = {{item_definition_id, inventory_item_id, name, quantity, rarity, category}}}}}}. The packs and items are already granted; do not grant them again.
+- Guard with `if payload.event ~= "<EventKey>" then return end` and key every grant on match_id or progress_id plus gamer_id.
+
 Rules:
 - Return only one Lua script body unless explanation is explicitly requested.
 - Do not invent globals, modules, helper functions, or game API calls.
